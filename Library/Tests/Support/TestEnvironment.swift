@@ -97,22 +97,30 @@ enum TestEnvironment {
             sourceLocation: sourceLocation)
     }
 
+    /// How long a server that is required gets to answer. On a run that starved the simulator
+    /// a request to a server that was up took 50 seconds, and a probe that gave up after 60
+    /// failed the run.
+    static let signingServerPatience: Duration = .seconds(180)
+
     /// Repeats `probe` until the server answers, nothing is listening, or
     /// `patience` runs out, and returns the last result.
     ///
-    /// A parallel run on a simulator can keep one request waiting longer than
-    /// any single timeout worth having, so a server that is required gets more
-    /// than one attempt before the run is failed.
+    /// A parallel run on a simulator can keep one request waiting for most of a
+    /// minute. The first attempt waits ten seconds, which a healthy run never
+    /// needs. Each attempt after an unanswered one waits twice as long, up to a
+    /// minute, so a slow run gets its answer and a quick one is not held up.
     static func awaitSigningServer(
-        patience: Duration = .seconds(60),
+        patience: Duration = signingServerPatience,
         pause: Duration = .seconds(1),
-        probe: () async -> SigningServerProbe = { await probeSigningServer(timeout: 10) }
+        probe: (_ timeout: TimeInterval) async -> SigningServerProbe = { await probeSigningServer(timeout: $0) }
     ) async -> SigningServerProbe {
         let deadline = ContinuousClock.now + patience
+        var timeout: TimeInterval = 10
         while true {
-            let result = await probe()
+            let result = await probe(timeout)
             guard case .unanswered = result, ContinuousClock.now < deadline else { return result }
             guard (try? await Task.sleep(for: pause)) != nil else { return result }
+            timeout = min(timeout * 2, 60)
         }
     }
 
