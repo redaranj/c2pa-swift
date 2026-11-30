@@ -29,6 +29,23 @@ import Testing
         }
     }
 
+    /// The keychain signer only looks up elliptic curve keys, so it refuses the RSA-PSS
+    /// algorithms outright. The error names the algorithm even when no key is under the tag,
+    /// which shows the refusal comes before the lookup.
+    @Test(arguments: [SigningAlgorithm.ps256, .ps384, .ps512])
+    func rsaAlgorithmsRejectedByKeychainSigner(algorithm: SigningAlgorithm) throws {
+        let certs = try Fixtures.certsPEM()
+        let error = #expect(throws: C2PAError.self) {
+            try Signer(
+                algorithm: algorithm, certificateChainPEM: certs, tsa: nil, keychainKeyTag: Fixtures.uniqueKeyTag("rsa"))
+        }
+        guard case .unsupportedAlgorithm(let refused, _) = error else {
+            Issue.record("expected .unsupportedAlgorithm, got \(String(describing: error))")
+            return
+        }
+        #expect(refused == algorithm)
+    }
+
     /// A tag with no key under it is refused when the signer is created, not when it first signs.
     @Test func nonExistentKeyFailure() throws {
         let tag = Fixtures.uniqueKeyTag("missing")

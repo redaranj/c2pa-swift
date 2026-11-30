@@ -128,11 +128,7 @@ public final class Signer {
         algorithm: SigningAlgorithm,
         tsa: URL? = nil
     ) throws(C2PAError) {
-        // The native call reads a chain with no PEM block as an empty chain and creates a
-        // signer that can only fail later, when it signs.
-        guard Signer.hasPEMBlock(certsPEM) else {
-            throw C2PAError.api("The certificate chain contains no PEM-encoded certificate")
-        }
+        try Signer.requirePEMBlock(in: certsPEM)
 
         // The null check sits outside the closure because `String.withCString` erases the
         // type of an error thrown inside it.
@@ -150,6 +146,16 @@ public final class Signer {
             return unsafe c2pa_signer_from_info(&info)
         }
         unsafe self.init(ptr: try guardNotNull(raw))
+    }
+
+    /// Refuses a certificate chain with no PEM block in it.
+    ///
+    /// The native library reads such a chain as an empty one and creates a signer that can only
+    /// fail later, when it signs.
+    static func requirePEMBlock(in chain: String) throws(C2PAError) {
+        guard hasPEMBlock(chain) else {
+            throw C2PAError.api("The certificate chain contains no PEM-encoded certificate")
+        }
     }
 
     /// Whether the native library will find a PEM block in `chain`: a line that starts with a
@@ -200,7 +206,8 @@ public final class Signer {
     ///   - tsa: Optional URL of a timestamp authority for trusted timestamps.
     ///   - sign: A closure that accepts data to sign and returns the signature.
     ///
-    /// - Throws: ``C2PAError`` if the signer cannot be created.
+    /// - Throws: ``C2PAError`` if the certificate chain contains no certificate or the signer
+    ///   cannot be created.
     ///
     /// ## Example
     ///
@@ -227,6 +234,8 @@ public final class Signer {
         tsa: URL? = nil,
         sign: @escaping @Sendable (Data) throws -> Data
     ) throws {
+        try Signer.requirePEMBlock(in: certificateChainPEM)
+
         // keep closure alive
         final class Box {
             let fn: @Sendable (Data) throws -> Data
@@ -365,7 +374,8 @@ extension Signer {
     /// when working with keychain-stored keys that need to be shared or
     /// included in certificate signing requests.
     ///
-    /// - Parameter keyTag: The keychain tag identifying the private key.
+    /// - Parameter keyTag: The keychain tag identifying the private key, which must be an
+    ///   elliptic curve key.
     ///
     /// - Returns: The public key as a PEM-encoded SubjectPublicKeyInfo, the form a
     ///   `PUBLIC KEY` block holds and that OpenSSL and CryptoKit read.

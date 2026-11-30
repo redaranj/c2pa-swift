@@ -113,8 +113,25 @@ private final class CallRecorder: @unchecked Sendable {
         #expect(calls.recorded.count == 1, "the error must come from the callback, not from setup")
     }
 
+    /// A chain in which the native library finds no PEM block is refused when the signer is
+    /// created. Left alone, the library would take it for an empty chain and only signing would fail.
+    @Test(arguments: ["", "this is definitely not a certificate", "see -----BEGIN CERTIFICATE-----"])
+    func callbackSignerRejectsAChainWithoutPEM(chain: String) {
+        #expect(throws: C2PAError.self) {
+            try Signer(algorithm: .es256, certificateChainPEM: chain) { $0 }
+        }
+    }
+
+    /// The same check reaches the signers built on a callback.
+    @Test func asyncSignerRejectsAChainWithoutPEM() {
+        #expect(throws: C2PAError.self) {
+            try Signer(algorithm: .es256, certificateChainPEM: "", asyncSigner: { $0 })
+        }
+    }
+
     /// The C API rejects strings over 1 MiB, so creation fails after the
     /// callback has been retained for the signer; the failure must release it.
+    /// The chain opens with a PEM marker so that it is the C API that refuses it.
     @Test func failedSignerCreationReleasesCallback() {
         final class Captured: Sendable {}
 
@@ -122,7 +139,7 @@ private final class CallRecorder: @unchecked Sendable {
         do {
             let captured = Captured()
             weakCaptured = captured
-            let oversizedChain = String(repeating: "A", count: 1_048_577)
+            let oversizedChain = "-----BEGIN CERTIFICATE-----\n" + String(repeating: "A", count: 1_048_577)
             #expect(throws: C2PAError.self, "created a signer over an oversized certificate chain") {
                 try Signer(algorithm: .es256, certificateChainPEM: oversizedChain) { data in
                     withExtendedLifetime(captured) { data }
