@@ -150,6 +150,35 @@ enum TestEnvironment {
     /// test that signs through it.
     static let timestampAuthorityAnswers = Task { await probeTimestampAuthority(timeout: 10) }
 
+    /// Runs a step that signs through the public timestamp authority and returns what it
+    /// produced, or `nil` when the authority dropped the request.
+    ///
+    /// The authority answered when the run began, or the test would have been skipped. It also
+    /// drops single requests now and then, which no run controls. A failure that names it is
+    /// recorded as a known intermittent issue, so it shows in the results without failing the
+    /// test. Anything else the step throws, and any expectation that fails inside it, is a
+    /// failure as usual.
+    static func throughTimestampAuthority<T>(
+        sourceLocation: SourceLocation = #_sourceLocation, _ step: () throws -> T
+    ) throws -> T? {
+        var result: T?
+        try withKnownIssue(
+            "The public timestamp authority dropped a request", isIntermittent: true, sourceLocation: sourceLocation
+        ) {
+            result = try step()
+        } matching: { issue in
+            issue.error.map(namesTimestampAuthority) ?? false
+        }
+        return result
+    }
+
+    /// Whether an error is c2pa reporting that its request to the timestamp authority failed.
+    /// c2pa names the URL it could not reach in the message.
+    static func namesTimestampAuthority(_ error: any Error) -> Bool {
+        let host = timestampAuthorityURL.host ?? timestampAuthorityURL.absoluteString
+        return String(describing: error).contains(host)
+    }
+
     /// One timestamp query to the authority. True when it answers the way
     /// signing through it needs: an offline machine, a sandboxed runner and an
     /// outage all come back false.

@@ -122,4 +122,25 @@ import Testing
     @Test func serverProbeIsPatientEnoughForASlowRun() {
         #expect(TestEnvironment.signingServerPatience >= .seconds(180))
     }
+
+    // MARK: - Timestamp authority
+
+    @Test func aStepThroughTheTimestampAuthorityReturnsItsValue() throws {
+        #expect(try TestEnvironment.throughTimestampAuthority { 7 } == 7)
+    }
+
+    /// The first text is what c2pa reports when its request to the authority fails.
+    @Test func onlyAnErrorNamingTheTimestampAuthorityCountsAsItsFailure() {
+        let dropped = C2PAError.api(
+            "Signature: internal error (an error occurred from the underlying http resolver: "
+                + "error sending request for url (\(TestEnvironment.timestampAuthorityURL)/))")
+        #expect(TestEnvironment.namesTimestampAuthority(dropped))
+        #expect(!TestEnvironment.namesTimestampAuthority(C2PAError.api("InvalidManifest")))
+    }
+
+    @Test func aFailureThatIsNotTheTimestampAuthorityStillFails() {
+        #expect(throws: C2PAError.self) {
+            _ = try TestEnvironment.throughTimestampAuthority { () -> Int in throw C2PAError.api("InvalidManifest") }
+        }
+    }
 }
