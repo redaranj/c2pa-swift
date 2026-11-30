@@ -23,14 +23,13 @@ extension Signer {
     /// the private key data directly in your application.
     ///
     /// - Parameters:
-    ///   - algorithm: The signing algorithm (ES256, ES384, ES512, PS256, PS384, or PS512).
+    ///   - algorithm: The signing algorithm: ES256, ES384 or ES512.
     ///   - certificateChainPEM: The certificate chain in PEM format.
     ///   - tsa: Optional URL of a timestamp authority.
     ///   - keychainKeyTag: The keychain tag identifying the private key.
     ///
-    /// - Throws: ``C2PAError`` if the key cannot be found or cannot sign with the algorithm,
-    ///   which for an ECDSA algorithm includes a key on another curve. Also throws for Ed25519,
-    ///   which is not supported by the keychain.
+    /// - Throws: ``C2PAError`` if the algorithm is not an ECDSA one, if the key cannot be found,
+    ///   or if the key is on another curve than the algorithm's.
     ///
     /// ## Example
     ///
@@ -55,7 +54,9 @@ extension Signer {
     /// - Important: The key must already exist in the keychain before creating the signer.
     ///   Use standard keychain APIs to generate and store the key.
     ///
-    /// - Note: Ed25519 is not supported because Keychain doesn't support this algorithm.
+    /// - Note: This signer looks up elliptic curve keys only, so it does not sign with the
+    ///   RSA-PSS algorithms (PS256, PS384, PS512). Ed25519 is not supported because the keychain
+    ///   does not support it.
     ///
     /// - SeeAlso: ``SecureEnclaveSigner``, ``exportPublicKeyPEM(fromKeychainTag:)``
     public convenience init(
@@ -102,6 +103,11 @@ extension Signer {
         guard let secAlgorithm = algorithm.secKeyAlgo else {
             throw C2PAError.ed25519NotSupported
         }
+        // The query below finds elliptic curve keys only, so no key it returns could serve an
+        // RSA-PSS algorithm.
+        guard let curveSize = algorithm.curveSizeInBits else {
+            throw C2PAError.unsupportedAlgorithm(algorithm)
+        }
 
         let query: [String: Any] = [
             kSecClass as String: kSecClassKey,
@@ -123,11 +129,9 @@ extension Signer {
             throw C2PAError.unsupportedAlgorithm(algorithm)
         }
 
-        if let curveSize = algorithm.curveSizeInBits {
-            let attributes = SecKeyCopyAttributes(privateKey) as? [String: Any]
-            guard attributes?[kSecAttrKeySizeInBits as String] as? Int == curveSize else {
-                throw C2PAError.unsupportedAlgorithm(algorithm)
-            }
+        let attributes = SecKeyCopyAttributes(privateKey) as? [String: Any]
+        guard attributes?[kSecAttrKeySizeInBits as String] as? Int == curveSize else {
+            throw C2PAError.unsupportedAlgorithm(algorithm)
         }
 
         return privateKey

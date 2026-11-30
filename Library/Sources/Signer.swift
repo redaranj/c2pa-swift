@@ -365,7 +365,8 @@ extension Signer {
     /// when working with keychain-stored keys that need to be shared or
     /// included in certificate signing requests.
     ///
-    /// - Parameter keyTag: The keychain tag identifying the private key.
+    /// - Parameter keyTag: The keychain tag identifying the private key, which must be an
+    ///   elliptic curve key.
     ///
     /// - Returns: The public key as a PEM-encoded SubjectPublicKeyInfo, the form a
     ///   `PUBLIC KEY` block holds and that OpenSSL and CryptoKit read.
