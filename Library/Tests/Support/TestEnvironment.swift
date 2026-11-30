@@ -97,9 +97,9 @@ enum TestEnvironment {
             sourceLocation: sourceLocation)
     }
 
-    /// How long a server that is required gets to answer. On a run that starved the simulator
-    /// a request to a server that was up took 50 seconds, and a probe that gave up after 60
-    /// failed the run.
+    /// How long a server that is required gets to answer. On a run that starved the simulator,
+    /// ten-second attempts went unanswered for over a minute although the server was up, and
+    /// the probe failed the run.
     static let signingServerPatience: Duration = .seconds(180)
 
     /// Repeats `probe` until the server answers, nothing is listening, or
