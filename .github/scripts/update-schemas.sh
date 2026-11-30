@@ -34,14 +34,18 @@ if [ -z "${VERSION}" ]; then
     echo "ERROR: C2PA_VERSION not found in ${XCCONFIG}" >&2
     exit 1
 fi
-TAG="c2pa-${VERSION}"
+# A release candidate may be tagged c2pa-rc-<version>, so there can be two tags
+# to look for.
+# shellcheck source=.github/scripts/c2pa-release-tags.sh
+. "${REPO_ROOT}/.github/scripts/c2pa-release-tags.sh"
+TAGS="$(c2pa_release_tags "${VERSION}")"
 mkdir -p "${OUTPUT_DIR}"
 
 if [ -n "${C2PA_RS_DIR:-}" ]; then
     CHECKOUT="${C2PA_RS_DIR}"
-    # The schemas are stamped with C2PA_VERSION, so they must come from it.
-    if ! git -C "${CHECKOUT}" tag --points-at HEAD | grep -qxF "${TAG}"; then
-        echo "ERROR: ${CHECKOUT} is not at ${TAG}" >&2
+    # The schemas are stamped with the version, so they must come from it.
+    if ! git -C "${CHECKOUT}" tag --points-at HEAD | grep -qxF "${TAGS}"; then
+        echo "ERROR: ${CHECKOUT} is not at $(printf '%s' "${TAGS}" | tr '\n' ' ' | sed 's/ / or /')" >&2
         exit 1
     fi
     echo "Using the c2pa-rs checkout at ${CHECKOUT}"
@@ -49,8 +53,18 @@ else
     WORK_DIR="$(mktemp -d)"
     trap 'rm -rf "${WORK_DIR}"' EXIT
     CHECKOUT="${WORK_DIR}/c2pa-rs"
-    echo "Cloning c2pa-rs at ${TAG}..."
-    git clone --quiet --depth 1 --branch "${TAG}" https://github.com/contentauth/c2pa-rs.git "${CHECKOUT}"
+    cloned=""
+    for tag in ${TAGS}; do
+        echo "Cloning c2pa-rs at ${tag}..."
+        if git clone --quiet --depth 1 --branch "${tag}" https://github.com/contentauth/c2pa-rs.git "${CHECKOUT}" 2>/dev/null; then
+            cloned="${tag}"
+            break
+        fi
+    done
+    if [ -z "${cloned}" ]; then
+        echo "ERROR: c2pa-rs has none of these tags: $(printf '%s' "${TAGS}" | tr '\n' ' ')" >&2
+        exit 1
+    fi
 fi
 
 # What each exported schema goes through before it is written:

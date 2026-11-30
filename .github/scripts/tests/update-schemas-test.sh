@@ -202,6 +202,24 @@ for name in ${NAMES}; do
         || fail "${name}.schema.json differs from the checked-in copy"
 done
 
+begin "a release candidate is accepted under either of its tags"
+git -C "${CHECKOUT}" tag c2pa-rc-v9.10.0-rc.1
+run v9.10.0-rc.1
+[ "${status}" -eq 0 ] || fail "under c2pa-rc-v9.10.0-rc.1, exit status ${status}: ${output}"
+git -C "${CHECKOUT}" tag -d c2pa-rc-v9.10.0-rc.1 > /dev/null
+git -C "${CHECKOUT}" tag c2pa-v9.10.0-rc.1
+run v9.10.0-rc.1
+[ "${status}" -eq 0 ] || fail "under c2pa-v9.10.0-rc.1, exit status ${status}: ${output}"
+git -C "${CHECKOUT}" tag -d c2pa-v9.10.0-rc.1 > /dev/null
+
+begin "a checkout at another release is refused"
+run v9.10.0-rc.2
+[ "${status}" -ne 0 ] || fail "exit status 0"
+case "${output}" in
+    *"is not at c2pa-rc-v9.10.0-rc.2 or c2pa-v9.10.0-rc.2"*) ;;
+    *) fail "output was: ${output}" ;;
+esac
+
 begin "a schema c2pa-rs did not export is an error"
 rm "${WORK}/exported/Reader.schema.json"
 run
