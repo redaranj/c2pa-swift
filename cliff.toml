@@ -65,11 +65,13 @@ commit_parsers = [
   { message = '(?i)^deprecated', group = "deprecated" },
   { message = '(?i)^fix', group = "fixed" },
   { message = '(?i)^security', group = "security" },
-  # A breaking chore (a raised toolchain or dependency floor) must not be
-  # left out with the others.
-  { message = '(?i)^chore(\(.*\))?!:', group = "other" },
-  { message = '(?i)^chore', group = "chore" },
   { message = '(?i)^update', group = "updated dependencies" },
   { message = '(?i)^doc', group = "documented" },
+  # A breaking chore (a raised toolchain or dependency floor) must not be
+  # left out with the others, whether it is marked with `!` or only with a
+  # BREAKING CHANGE footer. Every typed group above keeps its own breaking
+  # commits, so only chores and untyped subjects reach this rule.
+  { field = "breaking", pattern = "true", group = "other" },
+  { message = '(?i)^chore', group = "chore" },
   { message = '^.*', group = "other" },
 ]

@@ -48,6 +48,7 @@ if grep -qF "## [${version#v}]" "$changelog"; then
   die "${changelog} already has a section for ${version#v}"
 fi
 
+[ -r "$xcconfig" ] || die "no C2PA_VERSION in ${xcconfig}: the file is missing"
 c2pa_version=$(sed -n 's/^[[:space:]]*C2PA_VERSION[[:space:]]*=[[:space:]]*\(v[^[:space:]]*\).*$/\1/p' "$xcconfig" 2>/dev/null | head -1)
 [ -n "$c2pa_version" ] || die "no C2PA_VERSION in ${xcconfig}"
 
