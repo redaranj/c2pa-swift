@@ -140,8 +140,9 @@ public class CertificateManager {
     ///   (end-entity, intermediate, and root certificates).
     ///
     /// - Throws: ``CertificateError/unsupportedKeyFormat`` if the key is not one of the
-    ///   supported types, including an RSA key under 2048 bits, or another ``CertificateError``
-    ///   if certificate generation fails.
+    ///   supported types, including an RSA key under 2048 bits. Another ``CertificateError``
+    ///   or an encoding error from the certificate library can also be thrown if certificate
+    ///   generation fails.
     ///
     /// ## Example
     ///
@@ -251,7 +252,9 @@ public class CertificateManager {
     ///
     /// - Returns: A PEM-encoded certificate signing request.
     ///
-    /// - Throws: ``CertificateError`` if the CSR cannot be created.
+    /// - Throws: ``CertificateError/unsupportedKeyFormat`` if the key is an RSA key under 2048
+    ///   bits or of another unsupported type, or another ``CertificateError`` if the CSR cannot
+    ///   be created.
     ///
     /// ## Example
     ///
@@ -293,8 +296,8 @@ public class CertificateManager {
     ///
     /// This convenience method creates a CSR for a key stored in the keychain,
     /// identified by its tag. The key is retrieved from the keychain and a CSR
-    /// is generated for it. The key can be a P-256, P-384, P-521 or RSA key, or a
-    /// Secure Enclave P-256 key, which signs without exposing its private key.
+    /// is generated for it. The key can be a P-256, P-384, P-521 or RSA (2048 bits or more) key,
+    /// or a Secure Enclave P-256 key, which signs without exposing its private key.
     ///
     /// - Parameters:
     ///   - keyTag: The keychain tag identifying the private key.
@@ -302,7 +305,9 @@ public class CertificateManager {
     ///
     /// - Returns: A PEM-encoded certificate signing request.
     ///
-    /// - Throws: ``CertificateError`` if the key cannot be found or the CSR cannot be created.
+    /// - Throws: ``CertificateError/unsupportedKeyFormat`` if the key is an RSA key under 2048
+    ///   bits or of another unsupported type, or another ``CertificateError`` if the key cannot
+    ///   be found or the CSR cannot be created.
     ///
     /// ## Example
     ///
@@ -463,11 +468,20 @@ public class CertificateManager {
             throw CertificateError.unsupportedKeyFormat
         }
 
+        // swift-crypto refuses an RSA key under 2048 bits here, which is a key format problem,
+        // the same one createSelfSignedCertificateChain reports.
+        let certificateKey: Certificate.PrivateKey
+        do {
+            certificateKey = try Certificate.PrivateKey(privateKey)
+        } catch {
+            throw CertificateError.unsupportedKeyFormat
+        }
+
         do {
             let request = try CertificateSigningRequest(
                 version: .v1,
                 subject: createDistinguishedName(from: config),
-                privateKey: Certificate.PrivateKey(privateKey),
+                privateKey: certificateKey,
                 attributes: .init(),
                 signatureAlgorithm: keyType.signatureAlgorithm
             )

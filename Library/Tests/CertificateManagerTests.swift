@@ -194,6 +194,28 @@ import X509
             expectCSR(try CertificateManager.createCSR(for: publicKey, config: config("CSR Test Subject")), commonName: "CSR Test Subject")
         }
 
+        /// swift-crypto refuses RSA keys under 2048 bits, so both overloads report the key format.
+        @Test func csrRejectsSmallRSA() throws {
+            let tag = Fixtures.uniqueKeyTag("csrsmallrsa")
+            defer { TestKeychain.deleteKey(tag: tag) }
+            let privateKey = try TestKeychain.createKey(tag: tag, type: .rsa(1024))
+            let publicKey = try #require(SecKeyCopyPublicKey(privateKey))
+            let byTag = #expect(throws: CertificateManager.CertificateError.self) {
+                try CertificateManager.createCSR(keyTag: tag, config: config("Small RSA CSR Tag"))
+            }
+            guard case .unsupportedKeyFormat = byTag else {
+                Issue.record("expected .unsupportedKeyFormat, got \(String(describing: byTag))")
+                return
+            }
+            let byKey = #expect(throws: CertificateManager.CertificateError.self) {
+                try CertificateManager.createCSR(for: publicKey, config: config("Small RSA CSR Key"))
+            }
+            guard case .unsupportedKeyFormat = byKey else {
+                Issue.record("expected .unsupportedKeyFormat, got \(String(describing: byKey))")
+                return
+            }
+        }
+
         @Test func csrCreationWithKeyTag() throws {
             let tag = Fixtures.uniqueKeyTag("csrkeytag")
             defer { TestKeychain.deleteKey(tag: tag) }

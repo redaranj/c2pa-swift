@@ -84,14 +84,6 @@ enum KeychainKeyType: Hashable, Sendable {
         }
     }
 
-    /// The `kSecAttrKeyType` of keys of this type.
-    var keychainKeyType: CFString {
-        switch self {
-        case .ellipticCurve: return kSecAttrKeyTypeECSECPrimeRandom
-        case .rsa: return kSecAttrKeyTypeRSA
-        }
-    }
-
     /// Whether a key of this type can sign with an algorithm.
     ///
     /// ES256 needs P-256, ES384 needs P-384 and ES512 needs P-521. PS256, PS384 and PS512 need
@@ -155,7 +147,7 @@ enum KeychainKeyType: Hashable, Sendable {
     /// P-256 key.
     ///
     /// - Throws: ``CertificateManager/CertificateError/unsupportedKeyFormat`` when the RSA size
-    ///   cannot be generated.
+    ///   is not supported. Other errors from RSA key generation pass through unmapped.
     func makePrivateKey() throws -> Certificate.PrivateKey {
         switch self {
         case .ellipticCurve(.p256):
