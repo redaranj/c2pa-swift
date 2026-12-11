@@ -39,6 +39,7 @@
 		A0C2A0082E96B00100F2F938 /* C2PASettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0C2A0072E96B00100F2F938 /* C2PASettings.swift */; };
 		A0C2A00A2E96B00100F2F938 /* SettingsDefinition.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0C2A0092E96B00100F2F938 /* SettingsDefinition.swift */; };
 		C20AC07E97000000000B0001 /* C2PAContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20AC07E97000000000B0002 /* C2PAContext.swift */; };
+		95D1A50A1F1C0001003E83AD /* KeychainKeyType.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95D1A5091F1C0001003E83AD /* KeychainKeyType.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -112,6 +113,7 @@
 		A0C2A0072E96B00100F2F938 /* C2PASettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = C2PASettings.swift; sourceTree = "<group>"; };
 		A0C2A0092E96B00100F2F938 /* SettingsDefinition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsDefinition.swift; sourceTree = "<group>"; };
 		C20AC07E97000000000B0002 /* C2PAContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = C2PAContext.swift; sourceTree = "<group>"; };
+		95D1A5091F1C0001003E83AD /* KeychainKeyType.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainKeyType.swift; sourceTree = "<group>"; };
 		E144AFDCDFEEF87870D82BA3 /* TestHost-Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = "TestHost-Info.plist"; sourceTree = "<group>"; };
 		F21C5CAFFC979DE5F27DA521 /* C2PATests.xctestplan */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text; path = C2PATests.xctestplan; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -209,6 +211,7 @@
 				A0C2A0072E96B00100F2F938 /* C2PASettings.swift */,
 				A0C2A0092E96B00100F2F938 /* SettingsDefinition.swift */,
 				C20AC07E97000000000B0002 /* C2PAContext.swift */,
+				95D1A5091F1C0001003E83AD /* KeychainKeyType.swift */,
 				8A1234571234567890ABCDEF /* CertificateManager.swift */,
 				95A782342E6F06E4001E9748 /* Helpers.swift */,
 				95A782352E6F06E4001E9748 /* KeychainSigner.swift */,
@@ -442,6 +445,7 @@
 				A0C2A0082E96B00100F2F938 /* C2PASettings.swift in Sources */,
 				A0C2A00A2E96B00100F2F938 /* SettingsDefinition.swift in Sources */,
 				C20AC07E97000000000B0001 /* C2PAContext.swift in Sources */,
+				95D1A50A1F1C0001003E83AD /* KeychainKeyType.swift in Sources */,
 				95A7823E2E6F06E4001E9748 /* KeychainSigner.swift in Sources */,
 				95A7823F2E6F06E4001E9748 /* Signer.swift in Sources */,
 				95A782402E6F06E4001E9748 /* Reader.swift in Sources */,
