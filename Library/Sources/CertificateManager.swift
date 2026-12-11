@@ -11,7 +11,6 @@
 //  CertificateManager.swift
 //
 
-import Crypto
 import Foundation
 import Security
 import SwiftASN1
@@ -127,6 +126,12 @@ public class CertificateManager {
     /// intermediate CA, and end-entity certificate) suitable for C2PA signing.
     /// The chain is self-signed and should only be used for testing and development.
     ///
+    /// The public key can be a P-256, P-384, P-521 or RSA (2048 bits or more) key, from the
+    /// keychain or the Secure Enclave. The root and intermediate CA keys are generated in memory
+    /// with the same type and size as that key (a P-384 key gets P-384 CA keys, an RSA 3072 key
+    /// gets RSA 3072 CA keys), and each certificate is signed with its issuer key's signature
+    /// algorithm.
+    ///
     /// - Parameters:
     ///   - publicKey: The public key for which to create the certificate chain.
     ///   - config: The certificate configuration containing distinguished name fields.
@@ -134,7 +139,9 @@ public class CertificateManager {
     /// - Returns: A PEM-encoded string containing the complete certificate chain
     ///   (end-entity, intermediate, and root certificates).
     ///
-    /// - Throws: ``CertificateError`` if certificate generation fails.
+    /// - Throws: ``CertificateError/unsupportedKeyFormat`` if the key is not one of the
+    ///   supported types, including an RSA key under 2048 bits, or another ``CertificateError``
+    ///   if certificate generation fails.
     ///
     /// ## Example
     ///
@@ -162,10 +169,23 @@ public class CertificateManager {
         for publicKey: SecKey,
         config: CertificateConfig
     ) throws -> String {
-        // For Secure Enclave keys, we need to create a certificate chain
-        // using regular P256 keys for the CA certificates
-        let rootKeyPair = P256.Signing.PrivateKey()
-        let intermediateKeyPair = P256.Signing.PrivateKey()
+        guard let keyType = KeychainKeyType(of: publicKey) else {
+            throw CertificateError.unsupportedKeyFormat
+        }
+
+        // The CA keys are regular in-memory keys of the leaf key's type and size, so a chain for
+        // a non-P-256 key carries no P-256 key.
+        let leafPublicKey: Certificate.PublicKey
+        let rootPrivateKey: Certificate.PrivateKey
+        let intermediatePrivateKey: Certificate.PrivateKey
+        do {
+            leafPublicKey = try keyType.certificatePublicKey(of: publicKey)
+            rootPrivateKey = try keyType.makePrivateKey()
+            intermediatePrivateKey = try keyType.makePrivateKey()
+        } catch {
+            throw CertificateError.unsupportedKeyFormat
+        }
+        let signatureAlgorithm = keyType.signatureAlgorithm
 
         let rootConfig = CertificateConfig(
             commonName: "\(config.organization) Root CA",
@@ -178,7 +198,8 @@ public class CertificateManager {
         )
 
         let rootCert = try createRootCA(
-            privateKey: rootKeyPair,
+            privateKey: rootPrivateKey,
+            signatureAlgorithm: signatureAlgorithm,
             config: rootConfig
         )
 
@@ -193,17 +214,19 @@ public class CertificateManager {
         )
 
         let intermediateCert = try createIntermediateCA(
-            privateKey: intermediateKeyPair,
+            privateKey: intermediatePrivateKey,
             config: intermediateConfig,
             issuerCertificate: rootCert,
-            issuerPrivateKey: rootKeyPair
+            issuerPrivateKey: rootPrivateKey,
+            signatureAlgorithm: signatureAlgorithm
         )
 
         let endEntityCert = try createEndEntityCertificate(
-            publicKey: publicKey,
+            publicKey: leafPublicKey,
             config: config,
             issuerCertificate: intermediateCert,
-            issuerPrivateKey: intermediateKeyPair
+            issuerPrivateKey: intermediatePrivateKey,
+            signatureAlgorithm: signatureAlgorithm
         )
 
         let endEntity = try endEntityCert.serializeAsPEM().pemString
@@ -305,7 +328,8 @@ public class CertificateManager {
     // MARK: - Private Methods
 
     private static func createRootCA(
-        privateKey: P256.Signing.PrivateKey,
+        privateKey: Certificate.PrivateKey,
+        signatureAlgorithm: Certificate.SignatureAlgorithm,
         config: CertificateConfig
     ) throws -> Certificate {
         let subject = try createDistinguishedName(from: config)
@@ -313,101 +337,104 @@ public class CertificateManager {
         let extensions = try Certificate.Extensions {
             BasicConstraints.isCertificateAuthority(maxPathLength: 1)
             KeyUsage(keyCertSign: true, cRLSign: true)
-            SubjectKeyIdentifier(hash: Certificate.PublicKey(privateKey.publicKey))
+            SubjectKeyIdentifier(hash: privateKey.publicKey)
         }
 
         let certificate = try Certificate(
             version: .v3,
             serialNumber: Certificate.SerialNumber(),
-            publicKey: Certificate.PublicKey(privateKey.publicKey),
+            publicKey: privateKey.publicKey,
             notValidBefore: Date().addingTimeInterval(-5 * 60),  // 5 minutes ago for clock skew
             notValidAfter: Date().addingTimeInterval(
                 TimeInterval(config.validityDays * 24 * 60 * 60)),
             issuer: subject,
             subject: subject,
-            signatureAlgorithm: .ecdsaWithSHA256,
+            signatureAlgorithm: signatureAlgorithm,
             extensions: extensions,
-            issuerPrivateKey: Certificate.PrivateKey(privateKey)
+            issuerPrivateKey: privateKey
         )
 
         return certificate
     }
 
     private static func createIntermediateCA(
-        privateKey: P256.Signing.PrivateKey,
+        privateKey: Certificate.PrivateKey,
         config: CertificateConfig,
         issuerCertificate: Certificate,
-        issuerPrivateKey: P256.Signing.PrivateKey
+        issuerPrivateKey: Certificate.PrivateKey,
+        signatureAlgorithm: Certificate.SignatureAlgorithm
     ) throws -> Certificate {
         let subject = try createDistinguishedName(from: config)
+        let issuerKeyIdentifier = try authorityKeyIdentifier(issuedBy: issuerCertificate)
 
         let extensions = try Certificate.Extensions {
             BasicConstraints.isCertificateAuthority(maxPathLength: 0)
             KeyUsage(keyCertSign: true, cRLSign: true)
-            SubjectKeyIdentifier(hash: Certificate.PublicKey(privateKey.publicKey))
-            AuthorityKeyIdentifier(
-                keyIdentifier: ArraySlice(
-                    Insecure.SHA1.hash(data: issuerPrivateKey.publicKey.x963Representation))
-            )
+            SubjectKeyIdentifier(hash: privateKey.publicKey)
+            issuerKeyIdentifier
         }
 
         let certificate = try Certificate(
             version: .v3,
             serialNumber: Certificate.SerialNumber(),
-            publicKey: Certificate.PublicKey(privateKey.publicKey),
+            publicKey: privateKey.publicKey,
             notValidBefore: Date().addingTimeInterval(-5 * 60),  // 5 minutes ago for clock skew
             notValidAfter: Date().addingTimeInterval(
                 TimeInterval(config.validityDays * 24 * 60 * 60)),
             issuer: issuerCertificate.subject,
             subject: subject,
-            signatureAlgorithm: .ecdsaWithSHA256,
+            signatureAlgorithm: signatureAlgorithm,
             extensions: extensions,
-            issuerPrivateKey: Certificate.PrivateKey(issuerPrivateKey)
+            issuerPrivateKey: issuerPrivateKey
         )
 
         return certificate
     }
 
     private static func createEndEntityCertificate(
-        publicKey: SecKey,
+        publicKey: Certificate.PublicKey,
         config: CertificateConfig,
         issuerCertificate: Certificate,
-        issuerPrivateKey: P256.Signing.PrivateKey
+        issuerPrivateKey: Certificate.PrivateKey,
+        signatureAlgorithm: Certificate.SignatureAlgorithm
     ) throws -> Certificate {
-        guard let publicKeyData = SecKeyCopyExternalRepresentation(publicKey, nil) as Data? else {
-            throw CertificateError.invalidKeyData
-        }
-
-        let p256PublicKey = try parseSecKeyPublicKey(publicKeyData)
-
         let subject = try createDistinguishedName(from: config)
+        let issuerKeyIdentifier = try authorityKeyIdentifier(issuedBy: issuerCertificate)
 
         let extensions = try Certificate.Extensions {
             BasicConstraints.notCertificateAuthority
             KeyUsage(digitalSignature: true)
             try ExtendedKeyUsage([.emailProtection])
-            SubjectKeyIdentifier(hash: Certificate.PublicKey(p256PublicKey))
-            AuthorityKeyIdentifier(
-                keyIdentifier: ArraySlice(
-                    Insecure.SHA1.hash(data: issuerPrivateKey.publicKey.x963Representation))
-            )
+            SubjectKeyIdentifier(hash: publicKey)
+            issuerKeyIdentifier
         }
 
         let certificate = try Certificate(
             version: .v3,
             serialNumber: Certificate.SerialNumber(),
-            publicKey: Certificate.PublicKey(p256PublicKey),
+            publicKey: publicKey,
             notValidBefore: Date().addingTimeInterval(-5 * 60),  // 5 minutes ago for clock skew
             notValidAfter: Date().addingTimeInterval(
                 TimeInterval(config.validityDays * 24 * 60 * 60)),
             issuer: issuerCertificate.subject,
             subject: subject,
-            signatureAlgorithm: .ecdsaWithSHA256,
+            signatureAlgorithm: signatureAlgorithm,
             extensions: extensions,
-            issuerPrivateKey: Certificate.PrivateKey(issuerPrivateKey)
+            issuerPrivateKey: issuerPrivateKey
         )
 
         return certificate
+    }
+
+    // The authority key identifier of a certificate issued by `issuer`, copied from the issuer's
+    // subject key identifier so the two agree by construction.
+    private static func authorityKeyIdentifier(issuedBy issuer: Certificate) throws
+        -> AuthorityKeyIdentifier
+    {
+        guard let subjectKeyIdentifier = try issuer.extensions.subjectKeyIdentifier else {
+            throw CertificateError.signingFailed("the issuer certificate has no subject key identifier")
+        }
+        return AuthorityKeyIdentifier(keyIdentifier: subjectKeyIdentifier.keyIdentifier)
     }
 
     private static func createDistinguishedName(from config: CertificateConfig) throws
@@ -423,16 +450,6 @@ public class CertificateManager {
             if let email = config.emailAddress {
                 EmailAddress(email)
             }
-        }
-    }
-
-    private static func parseSecKeyPublicKey(_ data: Data) throws -> P256.Signing.PublicKey {
-        // SecKey exports P-256 public keys in X9.63 format (65 bytes: 0x04 || x || y)
-        if data.count == 65 && data[0] == 0x04 {
-            // It's an uncompressed point, which is what we expect
-            return try P256.Signing.PublicKey(x963Representation: data)
-        } else {
-            throw CertificateError.unsupportedKeyFormat
         }
     }
 

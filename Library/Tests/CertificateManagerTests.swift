@@ -12,6 +12,8 @@
 //
 
 @testable import C2PA
+import Crypto
+import CryptoExtras
 import Foundation
 import Security
 import Testing
@@ -67,6 +69,63 @@ import X509
         let chain = try CertificateManager.createSelfSignedCertificateChain(
             for: Self.ephemeralPublicKey(), config: Self.config("Direct Chain Test"))
         Self.expectChain(chain, leafCommonName: "Direct Chain Test")
+    }
+
+    /// The CA keys share the leaf key's type and size, each issued certificate verifies against
+    /// its issuer, and its authority key identifier is the issuer's subject key identifier.
+    @Test(arguments: [TestKeyType.p256, .p384, .p521, .rsa(2048), .rsa(3072)])
+    func selfSignedChainForEachKeyType(keyType: TestKeyType) throws {
+        let key = try TestKeychain.ephemeralKey(keyType)
+        let publicKey = try #require(SecKeyCopyPublicKey(key))
+        let commonName = "Chain \(keyType.testDescription)"
+
+        let chain = try CertificateManager.createSelfSignedCertificateChain(for: publicKey, config: Self.config(commonName))
+        let endMarker = "-----END CERTIFICATE-----"
+        let certificates = try chain.components(separatedBy: endMarker)
+            .filter { $0.contains("-----BEGIN CERTIFICATE-----") }
+            .map { try Certificate(pemEncoded: $0 + endMarker) }
+        try #require(certificates.count == 3)
+        let (leaf, intermediate, root) = (certificates[0], certificates[1], certificates[2])
+
+        #expect(try leaf.publicKey == Certificate.PrivateKey(key).publicKey)
+
+        for certificate in certificates {
+            switch keyType {
+            case .p256:
+                #expect(P256.Signing.PublicKey(certificate.publicKey) != nil)
+            case .p384:
+                #expect(P384.Signing.PublicKey(certificate.publicKey) != nil)
+            case .p521:
+                #expect(P521.Signing.PublicKey(certificate.publicKey) != nil)
+            case .rsa(let bits):
+                #expect(_RSA.Signing.PublicKey(certificate.publicKey)?.keySizeInBits == bits)
+            }
+            if case .p256 = keyType {
+                continue
+            }
+            #expect(P256.Signing.PublicKey(certificate.publicKey) == nil, "no P-256 key in a \(keyType.testDescription) chain")
+        }
+
+        for (certificate, issuer) in [(leaf, intermediate), (intermediate, root)] {
+            #expect(issuer.publicKey.isValidSignature(certificate.signature, for: certificate))
+            let authorityKeyIdentifier = try #require(certificate.extensions.authorityKeyIdentifier?.keyIdentifier)
+            let issuerKeyIdentifier = try #require(issuer.extensions.subjectKeyIdentifier?.keyIdentifier)
+            #expect(authorityKeyIdentifier == issuerKeyIdentifier)
+        }
+
+        Self.expectChain(chain, leafCommonName: commonName)
+    }
+
+    /// swift-crypto refuses RSA keys under 2048 bits, so no chain can carry one.
+    @Test func selfSignedChainRejectsSmallRSA() throws {
+        let publicKey = try #require(SecKeyCopyPublicKey(TestKeychain.ephemeralKey(.rsa(1024))))
+        let error = #expect(throws: CertificateManager.CertificateError.self) {
+            try CertificateManager.createSelfSignedCertificateChain(for: publicKey, config: Self.config("Small RSA Chain"))
+        }
+        guard case .unsupportedKeyFormat = error else {
+            Issue.record("expected .unsupportedKeyFormat, got \(String(describing: error))")
+            return
+        }
     }
 
     /// A CSR is signed with the private key, which must be in the keychain.
