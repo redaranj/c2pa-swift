@@ -88,7 +88,8 @@ enum TestKeychain {
     static func deleteKey(tag: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassKey,
-            kSecAttrApplicationTag as String: tag
+            kSecAttrApplicationTag as String: tag,
+            kSecMatchLimit as String: kSecMatchLimitAll
         ]
         _ = SecItemDelete(query as CFDictionary)
     }
