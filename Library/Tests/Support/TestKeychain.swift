@@ -88,10 +88,11 @@ enum TestKeychain {
     static func deleteKey(tag: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassKey,
-            kSecAttrApplicationTag as String: tag,
-            kSecMatchLimit as String: kSecMatchLimitAll
+            kSecAttrApplicationTag as String: tag
         ]
-        _ = SecItemDelete(query as CFDictionary)
+        // The macOS legacy keychain removes one item per call and iOS rejects a match limit on
+        // delete, so repeat until nothing is left.
+        while SecItemDelete(query as CFDictionary) == errSecSuccess {}
     }
 
     static func keyExists(tag: String) -> Bool {
