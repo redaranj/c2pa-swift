@@ -217,7 +217,10 @@ public class CertificateManager {
     ///
     /// This method generates a PKCS#10 certificate signing request that can be
     /// submitted to a Certificate Authority (CA) to obtain a signed certificate.
-    /// It works with Secure Enclave keys and regular keychain keys.
+    /// It works with regular keychain keys of type P-256, P-384, P-521 and RSA (2048 bits or
+    /// more), and with Secure Enclave P-256 keys. The request is signed with the key's own
+    /// signature algorithm (ECDSA with SHA-256, SHA-384 or SHA-512 for the curves, SHA-256 with
+    /// RSA for RSA keys).
     ///
     /// - Parameters:
     ///   - publicKey: The public key for which to create the CSR.
@@ -247,41 +250,28 @@ public class CertificateManager {
     /// // Submit csrPEM to your CA
     /// ```
     ///
-    /// - Note: For Secure Enclave keys, the private key never leaves the hardware.
-    ///   The CSR is signed using the Secure Enclave's signing capabilities.
+    /// - Note: A Secure Enclave key signs through the same path as any other keychain key,
+    ///   without exposing its private key: the private key never leaves the hardware.
     ///
     /// - SeeAlso: ``createCSR(keyTag:config:)``
     public static func createCSR(
         for publicKey: SecKey,
         config: CertificateConfig
     ) throws -> String {
-        // For Secure Enclave keys, we need to manually create the CSR
-        // because we don't have access to the private key material
-
         // Find the corresponding private key reference (not the key material)
         guard let privateKey = try findPrivateKey(for: publicKey) else {
             throw CertificateError.invalidKeyData
         }
 
-        guard let publicKeyData = SecKeyCopyExternalRepresentation(publicKey, nil) as Data? else {
-            throw CertificateError.invalidKeyData
-        }
-
-        // Parse to get P256 public key for use with Certificate.PublicKey
-        let p256PublicKey = try parseSecKeyPublicKey(publicKeyData)
-
-        return try createCSRManually(
-            publicKey: p256PublicKey,
-            privateKey: privateKey,
-            config: config
-        )
+        return try signCSR(with: privateKey, config: config)
     }
 
     /// Creates a Certificate Signing Request (CSR) for a keychain-stored key.
     ///
     /// This convenience method creates a CSR for a key stored in the keychain,
     /// identified by its tag. The key is retrieved from the keychain and a CSR
-    /// is generated using its public key component.
+    /// is generated for it. The key can be a P-256, P-384, P-521 or RSA key, or a
+    /// Secure Enclave P-256 key, which signs without exposing its private key.
     ///
     /// - Parameters:
     ///   - keyTag: The keychain tag identifying the private key.
@@ -305,27 +295,11 @@ public class CertificateManager {
         keyTag: String,
         config: CertificateConfig
     ) throws -> String {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassKey,
-            kSecAttrApplicationTag as String: keyTag,
-            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecReturnRef as String: true
-        ]
-
-        var item: CFTypeRef?
-        let status = unsafe SecItemCopyMatching(query as CFDictionary, &item)
-
-        guard status == errSecSuccess,
-            let privateKey = item as! SecKey?
-        else {
+        guard let privateKey = KeychainKeyType.privateKey(tag: keyTag, keyType: nil).key else {
             throw CertificateError.invalidKeyData
         }
 
-        guard let publicKey = SecKeyCopyPublicKey(privateKey) else {
-            throw CertificateError.invalidKeyData
-        }
-
-        return try createCSR(for: publicKey, config: config)
+        return try signCSR(with: privateKey, config: config)
     }
 
     // MARK: - Private Methods
@@ -462,114 +436,30 @@ public class CertificateManager {
         }
     }
 
-    // Manually creates a CSR for Secure Enclave keys where we don't have private key access
-    private static func createCSRManually(
-        publicKey: P256.Signing.PublicKey,
-        privateKey: SecKey,
-        config: CertificateConfig
-    ) throws -> String {
-        let subject = try createDistinguishedName(from: config)
-
-        // Create the CertificationRequestInfo
-        var infoSerializer = DER.Serializer()
-        try infoSerializer.appendConstructedNode(identifier: .sequence) { coder in
-            try coder.serialize(0)  // version
-            try coder.serialize(subject)
-
-            // SubjectPublicKeyInfo
-            try coder.appendConstructedNode(identifier: .sequence) { spkiCoder in
-                try spkiCoder.appendConstructedNode(identifier: .sequence) { algCoder in
-                    try algCoder.serialize(
-                        try ASN1ObjectIdentifier(
-                            elements: [1, 2, 840, 10045, 2, 1]))  // ecPublicKey
-                    try algCoder.serialize(
-                        try ASN1ObjectIdentifier(
-                            elements: [1, 2, 840, 10045, 3, 1, 7]))  // secp256r1
-                }
-                try spkiCoder.serialize(
-                    ASN1BitString(bytes: ArraySlice(publicKey.x963Representation)))
-            }
-
-            // Attributes (empty context-specific tag [0])
-            coder.appendConstructedNode(
-                identifier: .init(tagWithNumber: 0, tagClass: .contextSpecific)
-            ) { _ in }
+    // Builds a request for a keychain private key and signs it through swift-certificates. A
+    // Secure Enclave key signs the same way, because SecKeyCreateSignature never exposes the
+    // private key material.
+    private static func signCSR(with privateKey: SecKey, config: CertificateConfig) throws
+        -> String
+    {
+        guard let keyType = KeychainKeyType(of: privateKey) else {
+            throw CertificateError.unsupportedKeyFormat
         }
 
-        let infoData = Data(infoSerializer.serializedBytes)
-
-        // Sign the CertificationRequestInfo
-        let signature = try signData(infoData, with: privateKey)
-
-        // Build the complete CSR manually using raw bytes
-        // Structure: SEQUENCE { certificationRequestInfo, signatureAlgorithm, signature }
-        var finalDER = Data()
-
-        // Prepare signature algorithm
-        var algSerializer = DER.Serializer()
-        try algSerializer.appendConstructedNode(identifier: .sequence) { algCoder in
-            try algCoder.serialize(
-                try ASN1ObjectIdentifier(elements: [1, 2, 840, 10045, 4, 3, 2]))  // ecdsaWithSHA256
+        do {
+            let request = try CertificateSigningRequest(
+                version: .v1,
+                subject: createDistinguishedName(from: config),
+                privateKey: Certificate.PrivateKey(privateKey),
+                attributes: .init(),
+                signatureAlgorithm: keyType.signatureAlgorithm
+            )
+            return try request.serializeAsPEM().pemString
+        } catch let error as CertificateError {
+            throw error
+        } catch {
+            throw CertificateError.signingFailed(String(describing: error))
         }
-        let algData = Data(algSerializer.serializedBytes)
-
-        // Prepare signature
-        var sigSerializer = DER.Serializer()
-        try sigSerializer.serialize(ASN1BitString(bytes: ArraySlice(signature)))
-        let sigData = Data(sigSerializer.serializedBytes)
-
-        // Calculate total length
-        let totalLength = infoData.count + algData.count + sigData.count
-
-        // Build outer SEQUENCE
-        finalDER.append(0x30)  // SEQUENCE tag
-
-        // Encode length
-        if totalLength < 128 {
-            finalDER.append(UInt8(totalLength))
-        } else if totalLength < 256 {
-            finalDER.append(0x81)
-            finalDER.append(UInt8(totalLength))
-        } else {
-            finalDER.append(0x82)
-            finalDER.append(UInt8((totalLength >> 8) & 0xFF))
-            finalDER.append(UInt8(totalLength & 0xFF))
-        }
-
-        // Append the three components
-        finalDER.append(infoData)
-        finalDER.append(algData)
-        finalDER.append(sigData)
-
-        let pemDocument = PEMDocument(type: "CERTIFICATE REQUEST", derBytes: Array(finalDER))
-
-        return pemDocument.pemString
-    }
-
-    // Signs data with a SecKey private key
-    private static func signData(_ data: Data, with privateKey: SecKey) throws -> Data {
-        let algorithm = SecKeyAlgorithm.ecdsaSignatureMessageX962SHA256
-
-        guard SecKeyIsAlgorithmSupported(privateKey, .sign, algorithm) else {
-            throw CertificateError.unsupportedAlgorithm
-        }
-
-        var error: Unmanaged<CFError>?
-        guard
-            let signature = unsafe SecKeyCreateSignature(
-                privateKey,
-                algorithm,
-                data as CFData,
-                &error
-            ) as Data?
-        else {
-            if let error = unsafe error?.takeRetainedValue() {
-                throw CertificateError.signingFailed(error.localizedDescription)
-            }
-            throw CertificateError.signingFailed("Unknown signing error")
-        }
-
-        return signature
     }
 
     // Finds the private key corresponding to a public key
@@ -580,7 +470,7 @@ public class CertificateManager {
 
         let query: [String: Any] = [
             kSecClass as String: kSecClassKey,
-            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
             kSecReturnRef as String: true,
             kSecMatchLimit as String: kSecMatchLimitAll
         ]
