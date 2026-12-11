@@ -12,8 +12,9 @@
 //
 
 import C2PAC
-import Crypto
 import Foundation
+import Security
+import X509
 
 /// A cryptographic signer for creating C2PA signatures.
 ///
@@ -374,6 +375,10 @@ extension Signer {
     /// when working with keychain-stored keys that need to be shared or
     /// included in certificate signing requests.
     ///
+    /// The key can be a P-256, P-384 or P-521 elliptic curve key or an RSA key of at
+    /// least 2048 bits. When the tag holds several keys, the keychain's first match is
+    /// exported.
+    ///
     /// - Parameter keyTag: The keychain tag identifying the private key.
     ///
     /// - Returns: The public key as a PEM-encoded SubjectPublicKeyInfo, the form a
@@ -391,45 +396,13 @@ extension Signer {
     ///
     /// - SeeAlso: ``KeychainSigner``, ``SecureEnclaveSigner``
     public static func exportPublicKeyPEM(fromKeychainTag keyTag: String) throws(C2PAError) -> String {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassKey,
-            kSecAttrApplicationTag as String: keyTag,
-            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecReturnRef as String: true
-        ]
-
-        var item: CFTypeRef?
-        let status = unsafe SecItemCopyMatching(query as CFDictionary, &item)
-
-        guard status == errSecSuccess,
-            let privateKey = item as! SecKey?
-        else {
+        let (key, status) = KeychainKeyType.privateKey(tag: keyTag, keyType: nil)
+        guard let key else {
             throw C2PAError.keySearchFailed(keyTag, status)
         }
 
-        guard let publicKey = SecKeyCopyPublicKey(privateKey) else {
-            throw C2PAError.publicKeyExtractionFailed
-        }
-
-        var error: Unmanaged<CFError>?
-        guard let publicKeyData = unsafe SecKeyCopyExternalRepresentation(publicKey, &error) as Data?
-        else {
-            throw unsafe C2PAError.publicKeyExportFailed(error?.takeRetainedValue())
-        }
-
-        // The keychain hands back the bare curve point. A `PUBLIC KEY` block holds a
-        // SubjectPublicKeyInfo, which also names the curve, so the point is wrapped in one.
-        // Its length says which curve it is on.
-        let encode: (Data) throws -> String
-        switch publicKeyData.count {
-        case 65: encode = { try P256.Signing.PublicKey(x963Representation: $0).pemRepresentation }
-        case 97: encode = { try P384.Signing.PublicKey(x963Representation: $0).pemRepresentation }
-        case 133: encode = { try P521.Signing.PublicKey(x963Representation: $0).pemRepresentation }
-        default: throw C2PAError.publicKeyExportFailed()
-        }
-
         do {
-            return try encode(publicKeyData)
+            return try Certificate.PrivateKey(key).publicKey.serializeAsPEM().pemString
         } catch {
             throw C2PAError.publicKeyExportFailed(error)
         }

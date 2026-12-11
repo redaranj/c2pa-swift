@@ -15,12 +15,7 @@ import C2PA
 import Foundation
 import Security
 import Testing
-
-#if canImport(CryptoKit)
-import CryptoKit
-#else
-import Crypto
-#endif
+import X509
 
 private final class CallRecorder: @unchecked Sendable {
     private let lock = NSLock()
@@ -151,18 +146,31 @@ private final class CallRecorder: @unchecked Sendable {
 
     // MARK: - Keychain public keys
 
-    @Test(.requiresKeychain) func exportPublicKeyPEM() throws {
+    @Test(.requiresKeychain, arguments: [TestKeyType.p256, .p384, .p521, .rsa(2048)])
+    func exportPublicKeyPEM(keyType: TestKeyType) throws {
         let tag = Fixtures.uniqueKeyTag("exportpubkey")
         defer { TestKeychain.deleteKey(tag: tag) }
-        let key = try TestKeychain.createKey(tag: tag)
+        let key = try TestKeychain.createKey(tag: tag, type: keyType)
 
         let pem = try Signer.exportPublicKeyPEM(fromKeychainTag: tag)
         #expect(pem.hasPrefix("-----BEGIN PUBLIC KEY-----"))
         #expect(pem.hasSuffix("-----END PUBLIC KEY-----"))
 
-        let expected = try #require(SecKeyCopyPublicKey(key).flatMap { SecKeyCopyExternalRepresentation($0, nil) as Data? })
-        let parsed = try P256.Signing.PublicKey(pemRepresentation: pem)
-        #expect(parsed.x963Representation == expected)
+        let parsed = try Certificate.PublicKey(pemEncoded: pem)
+        let expected = try Certificate.PrivateKey(key).publicKey
+        #expect(parsed == expected)
+    }
+
+    @Test(.requiresKeychain) func exportPublicKeyPEMSmallRSA() throws {
+        let tag = Fixtures.uniqueKeyTag("exportsmallrsa")
+        defer { TestKeychain.deleteKey(tag: tag) }
+        _ = try TestKeychain.createKey(tag: tag, type: .rsa(1024))
+
+        let error = #expect(throws: C2PAError.self) { try Signer.exportPublicKeyPEM(fromKeychainTag: tag) }
+        guard case .publicKeyExportFailed = error else {
+            Issue.record("expected .publicKeyExportFailed, got \(String(describing: error))")
+            return
+        }
     }
 
     @Test func exportPublicKeyPEMNonExistentKey() {
