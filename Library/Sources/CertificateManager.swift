@@ -41,7 +41,6 @@ public class CertificateManager {
     /// Errors that can occur during certificate operations.
     public enum CertificateError: LocalizedError {
         case invalidKeyData
-        case unsupportedAlgorithm
         case unsupportedKeyFormat
         case signingFailed(String)
 
@@ -49,8 +48,6 @@ public class CertificateManager {
             switch self {
             case .invalidKeyData:
                 return "Invalid key data"
-            case .unsupportedAlgorithm:
-                return "Unsupported algorithm"
             case .unsupportedKeyFormat:
                 return "Unsupported key format"
             case .signingFailed(let details):
