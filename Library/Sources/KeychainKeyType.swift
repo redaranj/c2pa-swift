@@ -167,24 +167,39 @@ enum KeychainKeyType: Hashable, Sendable {
 
     /// Looks up a private key in the keychain by tag.
     ///
-    /// Filters on the private key class, and on `keyType` when given, and returns the keychain's
-    /// first match, so a public key item under the same tag is never returned.
-    static func privateKey(tag: String, keyType: CFString?) -> (key: SecKey?, status: OSStatus) {
+    /// Filters on the private key class, and on `keyType` when given, so a public key item under
+    /// the same tag is never returned, and returns the first match that satisfies `matching`.
+    /// A tag can hold more than one key, and `kSecAttrKeyType` separates elliptic curve keys from
+    /// RSA ones but tells a P-256 key from a P-384 one no more than it tells an RSA-1024 key from
+    /// an RSA-2048 one, so a caller that needs a particular curve or size says so here rather
+    /// than inspecting a single arbitrary match.
+    ///
+    /// Keys found under the tag that all fail `matching` give `errSecItemNotFound`, the same
+    /// status as an empty tag; looking the tag up again without a filter tells the two apart.
+    static func privateKey(
+        tag: String,
+        keyType: CFString?,
+        matching: (SecKey) -> Bool = { _ in true }
+    ) -> (key: SecKey?, status: OSStatus) {
         var query: [String: Any] = [
             kSecClass as String: kSecClassKey,
             kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
             kSecAttrApplicationTag as String: tag,
-            kSecReturnRef as String: true
+            kSecReturnRef as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll
         ]
         if let keyType {
             query[kSecAttrKeyType as String] = keyType
         }
 
-        var item: CFTypeRef?
-        let status = unsafe SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let item else {
+        var items: CFTypeRef?
+        let status = unsafe SecItemCopyMatching(query as CFDictionary, &items)
+        guard status == errSecSuccess, let keys = items as? [SecKey] else {
             return (nil, status)
         }
-        return (item as! SecKey, status)
+        guard let key = keys.first(where: matching) else {
+            return (nil, errSecItemNotFound)
+        }
+        return (key, status)
     }
 }

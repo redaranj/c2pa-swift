@@ -159,6 +159,41 @@ import Testing
             }
         }
 
+        /// A tag holding two keys on the same curve family resolves to the one the algorithm
+        /// needs. Both directions are signed because the keychain picks which key a tag resolves
+        /// to, so only trying one of them would pass whenever it picked that one.
+        @Test func tagWithTwoCurves() throws {
+            let tag = Fixtures.uniqueKeyTag("two-curves")
+            defer { TestKeychain.deleteKey(tag: tag) }
+            let shortKey = try TestKeychain.createKey(tag: tag, type: .p256)
+            let longKey = try TestKeychain.createKey(tag: tag, type: .p384)
+            let shortChain = try CertificateManager.createSelfSignedCertificateChain(
+                for: #require(SecKeyCopyPublicKey(shortKey)), config: config)
+            let longChain = try CertificateManager.createSelfSignedCertificateChain(
+                for: #require(SecKeyCopyPublicKey(longKey)), config: config)
+
+            for (algorithm, chain) in [(SigningAlgorithm.es256, shortChain), (.es384, longChain)] {
+                let signer = try Signer(algorithm: algorithm, certificateChainPEM: chain, tsa: nil, keychainKeyTag: tag)
+                let store = try Fixtures.signAndRead(Builder(manifestJSON: Fixtures.createdManifestJSON()), signer: signer)
+                #expect(store.validationState == "Valid", "\(algorithm): \(store.validationCodes)")
+            }
+        }
+
+        /// A tag holding an RSA key too small for c2pa and one large enough resolves to the large
+        /// one, which no key type alone can tell apart: both are RSA.
+        @Test func tagWithTwoRSASizes() throws {
+            let tag = Fixtures.uniqueKeyTag("two-rsa")
+            defer { TestKeychain.deleteKey(tag: tag) }
+            try TestKeychain.createKey(tag: tag, type: .rsa(1024))
+            let usableKey = try TestKeychain.createKey(tag: tag, type: .rsa(2048))
+            let chain = try CertificateManager.createSelfSignedCertificateChain(
+                for: #require(SecKeyCopyPublicKey(usableKey)), config: config)
+
+            let signer = try Signer(algorithm: .ps256, certificateChainPEM: chain, tsa: nil, keychainKeyTag: tag)
+            let store = try Fixtures.signAndRead(Builder(manifestJSON: Fixtures.createdManifestJSON()), signer: signer)
+            #expect(store.validationState == "Valid", "validation status: \(store.validationCodes)")
+        }
+
         /// A P-256 key cannot serve these algorithms, so creating the signer fails. That includes
         /// ES384 and ES512, whose digests the keychain would sign with a P-256 key if asked.
         @Test(arguments: [SigningAlgorithm.es384, .es512, .ps256, .ps384, .ps512])

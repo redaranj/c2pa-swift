@@ -95,13 +95,14 @@ extension Signer {
         }
     }
 
-    /// Finds the private key stored under `tag` and checks that it can sign with `algorithm`.
+    /// Finds a private key stored under `tag` that can sign with `algorithm`.
     ///
-    /// The lookup asks for the key type the algorithm implies, so a tag holding both an elliptic
-    /// curve and an RSA key resolves to the right one. The key's type must then be able to sign
-    /// with the algorithm, which for ECDSA means the matching curve and for RSA a size of at least
-    /// 2048 bits, and the keychain must agree: `SecKeyIsAlgorithmSupported` only looks at the kind
-    /// of key, so an elliptic curve key of any size passes for every ECDSA digest.
+    /// The lookup asks for the key type the algorithm implies and takes the first key under the
+    /// tag that can sign, so a tag holding several keys resolves to a usable one whether they
+    /// differ by family, by curve or by RSA size. Signing needs the matching curve for ECDSA and
+    /// at least 2048 bits for RSA, and the keychain must agree: `SecKeyIsAlgorithmSupported` only
+    /// looks at the kind of key, so an elliptic curve key of any size passes for every ECDSA
+    /// digest.
     private static func keychainKey(tag: String, signingWith algorithm: SigningAlgorithm) throws(C2PAError) -> SecKey {
         guard let secAlgorithm = algorithm.secKeyAlgo,
             let keyType = KeychainKeyType.keychainKeyType(for: algorithm)
@@ -109,22 +110,19 @@ extension Signer {
             throw C2PAError.ed25519NotSupported
         }
 
-        let lookup = KeychainKeyType.privateKey(tag: tag, keyType: keyType)
+        let lookup = KeychainKeyType.privateKey(tag: tag, keyType: keyType) { key in
+            KeychainKeyType(of: key)?.canSign(with: algorithm) == true
+                && SecKeyIsAlgorithmSupported(key, .sign, secAlgorithm)
+        }
         if lookup.key == nil, lookup.status == errSecItemNotFound {
-            // A key of another type under the tag means the key exists but cannot serve this
-            // algorithm, which is not the same failure as an empty tag.
+            // No key under the tag can serve this algorithm, which is not the same failure as an
+            // empty tag.
             if KeychainKeyType.privateKey(tag: tag, keyType: nil).key != nil {
                 throw C2PAError.unsupportedAlgorithm(algorithm)
             }
         }
         guard let privateKey = lookup.key else {
             throw C2PAError.keySearchFailed(tag, lookup.status)
-        }
-
-        guard KeychainKeyType(of: privateKey)?.canSign(with: algorithm) == true,
-            SecKeyIsAlgorithmSupported(privateKey, .sign, secAlgorithm)
-        else {
-            throw C2PAError.unsupportedAlgorithm(algorithm)
         }
 
         return privateKey
