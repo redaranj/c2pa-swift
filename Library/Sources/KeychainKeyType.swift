@@ -220,11 +220,14 @@ enum KeychainKeyType: Hashable, Sendable {
     /// resolves to the key that can sign. When none can, returns the keychain's first match, so
     /// the caller reports the failure that key gives on its own. Between several keys that can
     /// sign, such as a P-256 and an RSA key, the keychain's order decides.
+    ///
+    /// Any other keychain failure, such as a locked keychain or a cancelled prompt, is returned
+    /// as it is, without looking the tag up a second time.
     static func preferredPrivateKey(tag: String) -> (key: SecKey?, status: OSStatus) {
         let signable = privateKey(tag: tag, keyType: nil) { key in
             KeychainKeyType(of: key)?.canSignWithAnyAlgorithm == true
         }
-        if signable.key != nil {
+        guard signable.key == nil, signable.status == errSecItemNotFound else {
             return signable
         }
         return privateKey(tag: tag, keyType: nil)
