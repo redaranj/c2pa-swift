@@ -216,6 +216,20 @@ import X509
             }
         }
 
+        /// A tag holding an RSA key too small to sign and one large enough requests a
+        /// certificate for the large one, whichever the keychain returns first.
+        @Test func csrByTagPassesOverSmallRSA() throws {
+            let tag = Fixtures.uniqueKeyTag("csrtworsa")
+            defer { TestKeychain.deleteKey(tag: tag) }
+            try TestKeychain.createKey(tag: tag, type: .rsa(1024))
+            let usableKey = try TestKeychain.createKey(tag: tag, type: .rsa(2048))
+
+            let csr = try CertificateSigningRequest(
+                pemEncoded: CertificateManager.createCSR(keyTag: tag, config: config("Two RSA CSR")))
+            #expect(try csr.publicKey == Certificate.PrivateKey(usableKey).publicKey)
+            #expect(csr.publicKey.isValidSignature(csr.signature, for: csr))
+        }
+
         @Test func csrCreationWithKeyTag() throws {
             let tag = Fixtures.uniqueKeyTag("csrkeytag")
             defer { TestKeychain.deleteKey(tag: tag) }

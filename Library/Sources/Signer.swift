@@ -376,8 +376,11 @@ extension Signer {
     /// included in certificate signing requests.
     ///
     /// The key can be a P-256, P-384 or P-521 elliptic curve key or an RSA key of at
-    /// least 2048 bits. When the tag holds several keys, the keychain's first match is
-    /// exported.
+    /// least 2048 bits. When the tag holds several keys, the first one that can sign is
+    /// exported, so an RSA key under 2048 bits next to a usable key is passed over. Between
+    /// several keys that can sign, such as a P-256 and an RSA key, the keychain's order
+    /// decides, so keep one key per tag when the exported key has to match the key a
+    /// keychain signer uses.
     ///
     /// - Parameter keyTag: The keychain tag identifying the private key.
     ///
@@ -396,7 +399,7 @@ extension Signer {
     ///
     /// - SeeAlso: ``KeychainSigner``, ``SecureEnclaveSigner``
     public static func exportPublicKeyPEM(fromKeychainTag keyTag: String) throws(C2PAError) -> String {
-        let (key, status) = KeychainKeyType.privateKey(tag: keyTag, keyType: nil)
+        let (key, status) = KeychainKeyType.preferredPrivateKey(tag: keyTag)
         guard let key else {
             throw C2PAError.keySearchFailed(keyTag, status)
         }

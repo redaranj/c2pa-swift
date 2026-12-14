@@ -45,6 +45,7 @@ import X509
     ])
     func signableAlgorithms(keyType: KeychainKeyType, expected: [SigningAlgorithm]) {
         #expect(Set(SigningAlgorithm.allCases.filter(keyType.canSign)) == Set(expected))
+        #expect(keyType.canSignWithAnyAlgorithm == !expected.isEmpty)
     }
 
     @Test func keychainKeyTypeForAlgorithm() {
@@ -78,12 +79,16 @@ import X509
         let publicKey = try #require(SecKeyCopyPublicKey(key))
         let type = try #require(KeychainKeyType(of: key))
 
-        #expect(throws: (any Error).self) {
+        let error = #expect(throws: CertificateManager.CertificateError.self) {
             try type.certificatePublicKey(of: publicKey)
+        }
+        guard case .invalidKeyData = error else {
+            Issue.record("expected .invalidKeyData, got \(String(describing: error))")
+            return
         }
     }
 
-    @Test(arguments: [TestKeyType.p384, .p521, .rsa(3072)])
+    @Test(arguments: [TestKeyType.p256, .p384, .p521, .rsa(3072)])
     func madeKeyHasSameType(keyType: TestKeyType) throws {
         let key = try TestKeychain.ephemeralKey(keyType)
         let type = try #require(KeychainKeyType(of: key))

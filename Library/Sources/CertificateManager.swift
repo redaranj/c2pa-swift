@@ -130,7 +130,9 @@ public class CertificateManager {
     /// keychain or the Secure Enclave. The root and intermediate CA keys are generated in memory
     /// with the same type and size as that key (a P-384 key gets P-384 CA keys, an RSA 3072 key
     /// gets RSA 3072 CA keys), and each certificate is signed with its issuer key's signature
-    /// algorithm.
+    /// algorithm. Generating the two RSA CA keys takes noticeably longer than elliptic curve
+    /// ones, and longer still at 4096 bits or more, so call this off the main thread for an
+    /// RSA key.
     ///
     /// - Parameters:
     ///   - publicKey: The public key for which to create the certificate chain.
@@ -299,6 +301,12 @@ public class CertificateManager {
     /// is generated for it. The key can be a P-256, P-384, P-521 or RSA (2048 bits or more) key,
     /// or a Secure Enclave P-256 key, which signs without exposing its private key.
     ///
+    /// When the tag holds several keys, the request is for the first one that can sign, so an
+    /// RSA key under 2048 bits next to a usable key is passed over. Between several keys that
+    /// can sign, such as a P-256 and an RSA key, the keychain's order decides, so keep one key
+    /// per tag when the certificate has to match the key a keychain signer uses, or pass that
+    /// key's public key to ``createCSR(for:config:)``.
+    ///
     /// - Parameters:
     ///   - keyTag: The keychain tag identifying the private key.
     ///   - config: The certificate configuration containing subject information.
@@ -323,7 +331,7 @@ public class CertificateManager {
         keyTag: String,
         config: CertificateConfig
     ) throws -> String {
-        guard let privateKey = KeychainKeyType.privateKey(tag: keyTag, keyType: nil).key else {
+        guard let privateKey = KeychainKeyType.preferredPrivateKey(tag: keyTag).key else {
             throw CertificateError.invalidKeyData
         }
 

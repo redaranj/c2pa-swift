@@ -173,6 +173,18 @@ private final class CallRecorder: @unchecked Sendable {
         }
     }
 
+    /// A tag holding an RSA key too small to sign and one large enough exports the large one,
+    /// whichever the keychain returns first.
+    @Test(.requiresKeychain) func exportPublicKeyPEMPassesOverSmallRSA() throws {
+        let tag = Fixtures.uniqueKeyTag("exporttworsa")
+        defer { TestKeychain.deleteKey(tag: tag) }
+        _ = try TestKeychain.createKey(tag: tag, type: .rsa(1024))
+        let usableKey = try TestKeychain.createKey(tag: tag, type: .rsa(2048))
+
+        let pem = try Signer.exportPublicKeyPEM(fromKeychainTag: tag)
+        #expect(try Certificate.PublicKey(pemEncoded: pem) == Certificate.PrivateKey(usableKey).publicKey)
+    }
+
     @Test func exportPublicKeyPEMNonExistentKey() {
         let tag = Fixtures.uniqueKeyTag("missing")
         let error = #expect(throws: C2PAError.self) { try Signer.exportPublicKeyPEM(fromKeychainTag: tag) }

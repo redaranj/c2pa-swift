@@ -101,6 +101,12 @@ enum KeychainKeyType: Hashable, Sendable {
         }
     }
 
+    /// Whether a key of this type can sign with at least one algorithm, which an RSA key under
+    /// 2048 bits cannot.
+    var canSignWithAnyAlgorithm: Bool {
+        SigningAlgorithm.allCases.contains(where: canSign(with:))
+    }
+
     /// The signature algorithm a certificate or request signed by a key of this type uses.
     var signatureAlgorithm: Certificate.SignatureAlgorithm {
         switch self {
@@ -146,8 +152,11 @@ enum KeychainKeyType: Hashable, Sendable {
     /// The self-signed chain uses it for its CA keys, so a chain for a non-P-256 key carries no
     /// P-256 key.
     ///
+    /// An RSA key is generated at the full size of the key it matches, which takes noticeably
+    /// longer than an elliptic curve key, and longer still at 4096 bits or more.
+    ///
     /// - Throws: ``CertificateManager/CertificateError/unsupportedKeyFormat`` when the RSA size
-    ///   is not supported. Other errors from RSA key generation pass through unmapped.
+    ///   is not supported, or the error RSA key generation reports.
     func makePrivateKey() throws -> Certificate.PrivateKey {
         switch self {
         case .ellipticCurve(.p256):
@@ -201,5 +210,23 @@ enum KeychainKeyType: Hashable, Sendable {
             return (nil, errSecItemNotFound)
         }
         return (key, status)
+    }
+
+    /// Looks up the private key under a tag for a caller that has no signing algorithm to
+    /// choose by: public key export and certificate requests.
+    ///
+    /// Takes the first key under the tag that can sign with some algorithm, so a tag that also
+    /// holds an RSA key under 2048 bits, or a key of a type this library does not handle,
+    /// resolves to the key that can sign. When none can, returns the keychain's first match, so
+    /// the caller reports the failure that key gives on its own. Between several keys that can
+    /// sign, such as a P-256 and an RSA key, the keychain's order decides.
+    static func preferredPrivateKey(tag: String) -> (key: SecKey?, status: OSStatus) {
+        let signable = privateKey(tag: tag, keyType: nil) { key in
+            KeychainKeyType(of: key)?.canSignWithAnyAlgorithm == true
+        }
+        if signable.key != nil {
+            return signable
+        }
+        return privateKey(tag: tag, keyType: nil)
     }
 }
